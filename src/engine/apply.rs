@@ -13,7 +13,10 @@ fn validate_operations(
     for change in changes {
         let abs_path = topic_base.join(&change.relative_path);
         match change.kind {
-            ChangeKind::Add(_) | ChangeKind::Update(_) => {
+            ChangeKind::Add(_) | ChangeKind::Update(_) | ChangeKind::Mode => {
+                if abs_path.is_symlink() {
+                    bail!("Topic '{topic_name}' cannot write through symlink '{abs_path}'");
+                }
                 if abs_path.is_dir() {
                     bail!(
                         "Topic '{topic_name}' cannot write file '{abs_path}' because it is a directory"
@@ -35,6 +38,24 @@ fn validate_operations(
                 }
             }
         }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn set_executable(path: &Utf8Path, executable: bool) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut permissions = std::fs::metadata(path)?.permissions();
+    let mode = permissions.mode();
+    if (mode & 0o100 != 0) != executable {
+        // Respect local privacy: a 0600 file becomes 0700, not 0755.
+        permissions.set_mode(if executable {
+            mode | 0o100 | ((mode & 0o444) >> 2)
+        } else {
+            mode & !0o111
+        });
+        std::fs::set_permissions(path, permissions)?;
     }
     Ok(())
 }
@@ -83,14 +104,20 @@ pub fn apply(
                     format!("Failed to write '{abs_path}' for topic '{topic_name}'")
                 })?;
             }
+            ChangeKind::Mode => {}
             ChangeKind::Delete => {
                 if abs_path.exists() {
                     std::fs::remove_file(&abs_path).with_context(|| {
                         format!("Failed to delete '{abs_path}' for topic '{topic_name}'")
                     })?;
                 }
+                continue;
             }
         }
+        #[cfg(unix)]
+        set_executable(&abs_path, change.executable).with_context(|| {
+            format!("Failed to set executable bit on '{abs_path}' for topic '{topic_name}'")
+        })?;
     }
 
     Ok(())

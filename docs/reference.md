@@ -22,7 +22,15 @@ paths and enable topics using the operating system, environment or hostname.
 
 Topic and global `should_include` functions must both return `true` to include a
 path. Excluding a directory also skips its descendants. Paths passed to hooks are
-relative to the topic's base directory and use `/` separators.
+relative to the topic's base directory and use `/` separators. On Unix a literal
+backslash is part of the filename, not a separator. Keep such paths in topics
+that are disabled on Windows.
+
+On Unix, Porchetta syncs the owner execute bit as Git's executable flag, not
+the full permissions. Enabling it adds execute permission for the owner and
+for others who can already read the file. Disabling it clears execute bits.
+A mode-only change does not rewrite the file or run `to_system`. Windows
+preserves the stored flag without applying Unix permissions.
 
 For example, exclude generated directories from a topic that captures its whole root:
 

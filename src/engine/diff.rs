@@ -13,6 +13,7 @@ fn to_exn(error: anyhow::Error) -> gix::Exn {
 pub enum ChangeKind {
     Add(ObjectId),
     Update(ObjectId),
+    Mode,
     Delete,
 }
 
@@ -20,6 +21,8 @@ pub enum ChangeKind {
 pub struct FileChange {
     pub relative_path: Utf8PathBuf,
     pub kind: ChangeKind,
+    #[cfg(unix)]
+    pub executable: bool,
 }
 
 impl FileChange {
@@ -28,6 +31,7 @@ impl FileChange {
         match self.kind {
             ChangeKind::Add(_) => "add",
             ChangeKind::Update(_) => "update",
+            ChangeKind::Mode => "chmod",
             ChangeKind::Delete => "delete",
         }
     }
@@ -53,6 +57,12 @@ pub fn collect_file_changes(
         if change.entry_mode().is_tree() {
             return Ok(ControlFlow::Continue(()));
         }
+        if cfg!(windows) && change.location().contains(&b'\\') {
+            return Err(to_exn(anyhow!(
+                "Git path '{}' contains a literal backslash and cannot be represented on Windows",
+                change.location().to_str_lossy()
+            )));
+        }
         let relative_path = std::str::from_utf8(change.location().as_ref())
             .with_context(|| {
                 format!(
@@ -64,6 +74,9 @@ pub fn collect_file_changes(
             .map_err(to_exn)?;
         let kind = match change {
             Change::Addition { id, .. } => ChangeKind::Add(id.detach()),
+            Change::Modification {
+                previous_id, id, ..
+            } if previous_id == id => ChangeKind::Mode,
             Change::Modification { id, .. } => ChangeKind::Update(id.detach()),
             Change::Deletion { .. } => ChangeKind::Delete,
             Change::Rewrite { .. } => {
@@ -75,6 +88,8 @@ pub fn collect_file_changes(
         operations.push(FileChange {
             relative_path,
             kind,
+            #[cfg(unix)]
+            executable: change.entry_mode().is_executable(),
         });
         Ok(ControlFlow::Continue(()))
     })?;

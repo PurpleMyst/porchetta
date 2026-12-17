@@ -5,6 +5,87 @@ use porchetta::store::{Branch, PorchettaStore};
 
 use super::support::*;
 
+#[cfg(unix)]
+#[test]
+fn literal_backslashes_and_directory_separators_round_trip_independently() {
+    let _guard = remote_sync_test_guard();
+    let temp = tempfile::tempdir().unwrap();
+    let origin = path(&temp, "origin");
+    let home = path(&temp, "home");
+    let dest = path(&temp, "dest");
+    let store = init_store(
+        &origin,
+        br#"return {topics = { units = {root = "units", paths = {"."}} }}"#,
+    );
+    let files = [
+        (r"units/app\x2dsettings.d/override.conf", "escaped"),
+        ("units/app/x2dsettings.d/override.conf", "nested"),
+    ];
+    for (name, content) in files {
+        let file = home.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+    store
+        .sync_at(&home, false, true, &[], &PanickingResolver)
+        .unwrap();
+    let clone = clone_store(&origin, &path(&temp, "clone"));
+    clone
+        .sync_at(&dest, false, true, &[], &PanickingResolver)
+        .unwrap();
+    for (name, content) in files {
+        assert_eq!(read(&dest.join(name)), content);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn executable_bit_survives_clone_and_mode_only_updates() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let _guard = remote_sync_test_guard();
+    let temp = tempfile::tempdir().unwrap();
+    let origin = path(&temp, "origin");
+    let home = path(&temp, "home");
+    let dest = path(&temp, "dest");
+    let store = init_store(
+        &origin,
+        br#"return {topics = { bin = {root = "bin", paths = {"."},
+            to_repo = function(_, content) return content:gsub(" # local", "") end
+        } }}"#,
+    );
+    fs::create_dir_all(home.join("bin")).unwrap();
+    let src = home.join("bin/run");
+    let restored = dest.join("bin/run");
+    fs::write(&src, "echo hello").unwrap();
+    let publish = |mode| {
+        fs::set_permissions(&src, fs::Permissions::from_mode(mode)).unwrap();
+        store
+            .sync_at(&home, false, true, &[], &PanickingResolver)
+            .unwrap();
+    };
+    publish(0o755);
+    let clone = clone_store(&origin, &path(&temp, "clone"));
+    let pull = || {
+        clone
+            .sync_at(&dest, false, false, &[], &PanickingResolver)
+            .unwrap();
+    };
+    let mode = || fs::metadata(&restored).unwrap().permissions().mode() & 0o777;
+    pull();
+    assert_ne!(mode() & 0o100, 0);
+
+    fs::set_permissions(&restored, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(&restored, "echo hello # local").unwrap();
+    publish(0o644);
+    pull();
+    assert_eq!(mode(), 0o600);
+    publish(0o755);
+    pull();
+    assert_eq!(mode(), 0o700);
+    assert_eq!(read(&restored), "echo hello # local");
+}
+
 #[test]
 fn origin_and_named_remote_handle_same_heads_fast_forwards_and_local_ahead() {
     let _guard = remote_sync_test_guard();

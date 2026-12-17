@@ -1,6 +1,11 @@
 use anyhow::{Context, Result, bail};
 use camino::Utf8PathBuf;
 
+/// Use Git/Lua separators without changing literal backslashes in Unix names.
+pub(crate) fn slash_path(path: &camino::Utf8Path) -> String {
+    path.as_str().replace(std::path::MAIN_SEPARATOR, "/")
+}
+
 /// Returns the user's home directory as a UTF-8 path.
 ///
 /// # Errors

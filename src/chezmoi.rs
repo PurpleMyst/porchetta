@@ -8,6 +8,7 @@ use log::{debug, info, trace, warn};
 use crate::manifest::Manifest;
 use crate::store::PorchettaStore;
 use crate::ui;
+use crate::util::slash_path;
 
 // ─── Attribute parsing ───────────────────────────────────────────────────────
 
@@ -599,16 +600,15 @@ fn generate_manifest(topics: &BTreeMap<String, TopicGroup>) -> Result<Vec<u8>> {
     for (topic, (root, paths)) in topics {
         writeln!(&mut buf, "        {} = {{", escape_lua_string(topic))?;
         if let Some(root) = root {
-            let r = root.as_str().replace('\\', "/");
             writeln!(
                 &mut buf,
                 "            root = \"{}\",",
-                escape_lua_string(&r)
+                escape_lua_string(&slash_path(root))
             )?;
         }
         let quoted_paths: Vec<String> = paths
             .iter()
-            .map(|p| format!("\"{}\"", escape_lua_string(&p.as_str().replace('\\', "/"))))
+            .map(|p| format!("\"{}\"", escape_lua_string(&slash_path(p))))
             .collect();
         writeln!(
             &mut buf,

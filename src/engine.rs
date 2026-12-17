@@ -336,6 +336,31 @@ impl PorchettaStore {
         ui::topic(&format!("{name:<width$}"), status, detail);
     }
 
+    /// Return the last applied tree, local snapshot and reconciled tree.
+    fn merge_inputs(
+        &self,
+        manifest: &Manifest,
+        topic: &Topic,
+        topic_base: &Utf8Path,
+        hostname: &str,
+        reconciled: Reconciled,
+    ) -> Result<(gix::ObjectId, gix::ObjectId, gix::ObjectId)> {
+        let theirs = self.tree_oid_at(reconciled.head())?;
+        let last_applied = self.head(&Branch::system(hostname, &topic.name))?;
+        let base = self.tree_oid_at(last_applied)?;
+        let ours = capture::snapshot_topic(
+            self.repo(),
+            manifest,
+            topic,
+            topic_base,
+            #[cfg(not(unix))]
+            &self
+                .repo()
+                .find_tree(if last_applied.is_some() { base } else { theirs })?,
+        )?;
+        Ok((base, ours, theirs))
+    }
+
     /// Snapshots `info` into the ODB, merges against the reconciled head and host base,
     /// and computes file diffs without moving any refs or modifying `$HOME`.
     fn plan_topic(
@@ -360,9 +385,8 @@ impl PorchettaStore {
 
         debug!("Planning topic '{name}'");
         let topic_base = info.base_dir(home);
-        let ours = self::capture::snapshot_topic(self.repo(), manifest, info, &topic_base)?;
-        let theirs = self.tree_oid_at(reconciled.head())?;
-        let base = self.tree_oid_at(self.head(&Branch::system(hostname, name))?)?;
+        let (base, ours, theirs) =
+            self.merge_inputs(manifest, info, &topic_base, hostname, reconciled)?;
         let merged: gix::ObjectId = if ours == theirs || theirs == base {
             ours
         } else if ours == base {
